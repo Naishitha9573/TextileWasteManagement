@@ -5,6 +5,7 @@ import uuid
 import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
+from sqlalchemy import create_engine
 from sqlalchemy.engine import make_url
 
 # Add Backend folder to path for import convenience
@@ -19,21 +20,38 @@ client = TestClient(app)
 
 
 def test_postgres_url_normalization():
-    url = "postgres://user:password@db.example.com:5432/textile"
+    urls = (
+        "postgres://user:password@db.example.com:5432/textile",
+        "postgresql://user:password@db.example.com:5432/textile",
+        "postgresql+psycopg://user:password@db.example.com:5432/textile",
+    )
 
-    assert normalize_database_url(url) == "postgresql://user:password@db.example.com:5432/textile"
-    assert normalize_database_url("postgresql://db.example.com/textile") == "postgresql://db.example.com/textile"
-    assert make_url(normalize_database_url(url)).get_driver_name() == "psycopg2"
+    for url in urls:
+        normalized = normalize_database_url(url)
+        assert make_url(normalized).drivername == "postgresql+psycopg2"
+
+    engine = create_engine(normalize_database_url(urls[-1]))
+    try:
+        assert engine.dialect.dbapi.__name__ == "psycopg2"
+    finally:
+        engine.dispose()
 
 
 def test_external_postgres_url_defaults_to_ssl_without_overriding_explicit_mode():
-    external_url = "postgresql://user:password@db.example.com:5432/textile"
+    external_url = "postgresql+psycopg://user:password@db.example.com:5432/textile"
     local_url = "postgresql://user:password@database:5432/textile"
     explicit_url = f"{external_url}?sslmode=verify-full"
 
-    assert "sslmode=require" in configure_database_url(external_url)
-    assert configure_database_url(local_url) == local_url
-    assert "sslmode=verify-full" in configure_database_url(explicit_url)
+    configured_external_url = make_url(configure_database_url(external_url))
+    configured_local_url = make_url(configure_database_url(local_url))
+    configured_explicit_url = make_url(configure_database_url(explicit_url))
+
+    assert configured_external_url.drivername == "postgresql+psycopg2"
+    assert configured_external_url.query["sslmode"] == "require"
+    assert configured_local_url.drivername == "postgresql+psycopg2"
+    assert "sslmode" not in configured_local_url.query
+    assert configured_explicit_url.drivername == "postgresql+psycopg2"
+    assert configured_explicit_url.query["sslmode"] == "verify-full"
 
 
 @pytest.fixture(scope="module", autouse=True)

@@ -23,9 +23,13 @@ if not raw_database_url:
 
 
 def normalize_database_url(url: str) -> str:
-    if url.startswith("postgres://"):
-        return "postgresql://" + url[len("postgres://"):]
-    return url
+    parsed_url = make_url(url)
+    if (
+        parsed_url.drivername in {"postgres", "postgresql"}
+        or parsed_url.drivername.startswith("postgresql+")
+    ):
+        parsed_url = parsed_url.set(drivername="postgresql+psycopg2")
+    return parsed_url.render_as_string(hide_password=False)
 
 
 def _is_external_postgres_host(host: str | None) -> bool:
