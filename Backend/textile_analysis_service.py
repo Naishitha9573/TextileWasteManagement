@@ -5,8 +5,6 @@ import tempfile
 from pathlib import Path
 from typing import Any, Dict, Optional
 
-from app.ai.inference_service import run_unified_analysis
-
 REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
@@ -41,6 +39,8 @@ def analyze_textile(
     This keeps a single source of truth for the analysis flow while exposing a
     simpler API consistent with the milestone requirements.
     """
+    from app.ai.inference_service import run_unified_analysis
+
     result = run_unified_analysis(
         image_bytes=image_bytes,
         filename=filename,

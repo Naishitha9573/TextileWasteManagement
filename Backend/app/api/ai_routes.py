@@ -13,15 +13,6 @@ print("[AI ROUTES] database dependencies imported", flush=True)
 print("[AI ROUTES] importing auth dependency...", flush=True)
 from auth import get_current_user
 print("[AI ROUTES] auth dependency imported", flush=True)
-print("[AI ROUTES] importing TrainingPipeline from app.ai.train...", flush=True)
-from app.ai.train import TrainingPipeline
-print("[AI ROUTES] TrainingPipeline imported", flush=True)
-print("[AI ROUTES] importing ModelRegistry...", flush=True)
-from app.ai.model_registry import ModelRegistry
-print("[AI ROUTES] ModelRegistry imported", flush=True)
-print("[AI ROUTES] importing DatasetManager...", flush=True)
-from app.ai.dataset_manager import DatasetManager
-print("[AI ROUTES] DatasetManager imported", flush=True)
 print("[AI ROUTES] importing fabric classifier...", flush=True)
 from app.services.fabric_classifier import ModelNotReadyError, get_fabric_classifier
 print("[AI ROUTES] fabric classifier imported", flush=True)
@@ -46,6 +37,9 @@ def train_models(current_user: User = Depends(get_current_user)):
     if current_user.role not in {"Administrator", "Sustainability Manager"}:
         raise HTTPException(status_code=403, detail="Only administrators and sustainability managers can train models")
     try:
+        print("[AI ROUTES] loading TrainingPipeline for /train...", flush=True)
+        from app.ai.train import TrainingPipeline
+        print("[AI ROUTES] TrainingPipeline loaded", flush=True)
         pipeline = TrainingPipeline()
         result = pipeline.train()
         return {"status": "success", "result": result}
@@ -129,6 +123,8 @@ async def analyze_texture_endpoint(file: UploadFile = File(...), current_user: U
 
 @router.get("/models")
 def list_models(current_user: User = Depends(get_current_user)):
+    from app.ai.model_registry import ModelRegistry
+
     registry = ModelRegistry(str(MODELS_DIR))
     metadata = registry.load_metadata()
     if not metadata:
@@ -148,6 +144,8 @@ def list_models(current_user: User = Depends(get_current_user)):
 
 @router.get("/training-status")
 def training_status(current_user: User = Depends(get_current_user)):
+    from app.ai.model_registry import ModelRegistry
+
     registry = ModelRegistry(str(MODELS_DIR))
     metadata = registry.load_metadata()
     metrics_path = MODELS_DIR / "model_metrics.json"
@@ -225,5 +223,7 @@ def model_metrics(current_user: User = Depends(get_current_user)):
 
 @router.get("/dataset-statistics")
 def dataset_statistics(current_user: User = Depends(get_current_user)):
+    from app.ai.dataset_manager import DatasetManager
+
     manager = DatasetManager()
     return manager.summarize()

@@ -1,3 +1,9 @@
+import faulthandler
+faulthandler.enable()
+
+print("[BOOT] Python fault handler enabled", flush=True)
+
+print("[BOOT] importing standard and FastAPI dependencies...", flush=True)
 import os
 import datetime 
 from typing import List, Optional
@@ -8,6 +14,8 @@ from fastapi.responses import StreamingResponse, JSONResponse
 from sqlalchemy.orm import Session
 from sqlalchemy import func, inspect as sqlalchemy_inspect, text
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+print("[BOOT] standard and FastAPI dependencies imported", flush=True)
+
 # Local imports
 print("[BOOT] importing database...", flush=True)
 import database
@@ -27,8 +35,10 @@ print("[BOOT] reports imported", flush=True)
 print("[BOOT] importing mongo...", flush=True)
 import mongo
 print("[BOOT] mongo imported", flush=True)
+print("[BOOT] importing database and authentication symbols...", flush=True)
 from database import get_db, init_db, User, WasteBatch, AnalysisResult, Notification
 from auth import get_current_user, RoleChecker, get_password_hash, verify_password, create_access_token
+print("[BOOT] database and authentication symbols imported", flush=True)
 print("[BOOT] importing inventory...", flush=True)
 import inventory
 print("[BOOT] inventory imported", flush=True)
@@ -39,10 +49,9 @@ print("[BOOT] importing ai_router...", flush=True)
 from app.api.ai_routes import router as ai_router
 print("[BOOT] ai_router imported", flush=True)
 
+print("[BOOT] importing upload validator...", flush=True)
 from app.core.upload_validator import validate_uploaded_image
-print("[BOOT] importing run_unified_analysis...", flush=True)
-from app.ai.inference_service import run_unified_analysis
-print("[BOOT] run_unified_analysis imported", flush=True)
+print("[BOOT] upload validator imported", flush=True)
 print("[BOOT] importing get_fabric_classifier...", flush=True)
 from app.services.fabric_classifier import get_fabric_classifier
 print("[BOOT] get_fabric_classifier imported", flush=True)
@@ -76,10 +85,15 @@ app.add_middleware(
 )
 
 # Include inventory router
+print("[BOOT] including inventory and AI routers...", flush=True)
 app.include_router(inventory.router)
 app.include_router(ai_router)
+print("[BOOT] inventory and AI routers included", flush=True)
+print("[BOOT] importing datasets_router...", flush=True)
 import datasets_router
+print("[BOOT] datasets_router imported", flush=True)
 app.include_router(datasets_router.router)
+print("[BOOT] datasets router included", flush=True)
 from database import init_db
 
 @app.on_event("startup")
@@ -436,6 +450,9 @@ async def standalone_analyze_image(
     if not valid:
         raise HTTPException(status_code=400, detail=err_msg)
 
+    print("[ANALYSIS] importing legacy unified analysis pipeline...", flush=True)
+    from app.ai.inference_service import run_unified_analysis
+    print("[ANALYSIS] legacy unified analysis pipeline imported", flush=True)
     result = run_unified_analysis(
         image_bytes=image_bytes,
         filename=file.filename,

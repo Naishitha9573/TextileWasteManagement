@@ -6,18 +6,8 @@ Supports PDF, Excel (XLSX), and CSV export with prediction source provenance dis
 import io
 import csv
 from datetime import datetime
-from typing import List, Optional, Dict, Any
-from reportlab.lib.pagesizes import letter, A4
-from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
-from reportlab.lib.units import inch
-from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer
-from reportlab.lib import colors
-from reportlab.lib.enums import TA_CENTER, TA_LEFT, TA_RIGHT
-from openpyxl import Workbook
-from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
-from sqlalchemy.orm import Session
-from database import WasteBatch, AnalysisResult, User
-from app.ai.deepfashion_service import get_deepfashion_status
+from typing import List
+from database import WasteBatch
 
 
 class ReportGenerator:
@@ -33,6 +23,16 @@ class ReportGenerator:
         """
         Generate a PDF report of waste batch analysis with source provenance tags.
         """
+        print("[REPORTS] loading PDF dependencies...", flush=True)
+        from reportlab.lib.pagesizes import letter
+        from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+        from reportlab.lib.units import inch
+        from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer
+        from reportlab.lib import colors
+        from reportlab.lib.enums import TA_CENTER, TA_LEFT
+        from app.ai.deepfashion_service import get_deepfashion_status
+        print("[REPORTS] PDF dependencies loaded", flush=True)
+
         pdf_buffer = io.BytesIO()
         doc = SimpleDocTemplate(pdf_buffer, pagesize=letter, topMargin=0.5*inch, bottomMargin=0.5*inch)
         
@@ -173,6 +173,11 @@ class ReportGenerator:
         """
         Generate an Excel (XLSX) report of waste batch analysis.
         """
+        print("[REPORTS] loading Excel dependencies...", flush=True)
+        from openpyxl import Workbook
+        from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
+        print("[REPORTS] Excel dependencies loaded", flush=True)
+
         workbook = Workbook()
         worksheet = workbook.active
         worksheet.title = "Waste Analysis"
