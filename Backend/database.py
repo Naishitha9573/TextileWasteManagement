@@ -62,7 +62,7 @@ def configure_database_url(url: str) -> str:
     return normalized_url
 
 
-def _redact_database_error(message: str, url: str) -> str:
+def redact_database_error(message: str, url: str) -> str:
     parsed_url = make_url(url)
     sensitive_values = {
         value
@@ -171,7 +171,7 @@ else:
             f"exception_type={type(exc).__name__} "
             f"cause_type={type(original_exception).__name__} "
             f"sqlstate={sqlstate} "
-            f"detail={_redact_database_error(str(original_exception), DATABASE_URL)}",
+            f"detail={redact_database_error(str(original_exception), DATABASE_URL)}",
             flush=True,
         )
         raise RuntimeError(

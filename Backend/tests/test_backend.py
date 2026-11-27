@@ -12,12 +12,14 @@ from sqlalchemy.engine import make_url
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from main import app
+import database as database_module
+import main as main_module
 from database import (
     _database_target,
-    _redact_database_error,
     configure_database_url,
     init_db,
     normalize_database_url,
+    redact_database_error,
 )
 import algorithms
 from app_datasets.dataset_loader import load_dataset_info, load_dataset_catalog
@@ -65,7 +67,7 @@ def test_database_diagnostics_redact_connection_identifiers_and_secrets():
         "postgresql+psycopg2://deploy-user:p%40ssword@db.example.com:5432/"
         "textile_prod?sslmode=require"
     )
-    diagnostic = _redact_database_error(
+    diagnostic = redact_database_error(
         'password authentication failed for user "deploy-user" at '
         '"db.example.com" (203.0.113.8), database "textile_prod"; '
         "password=p@ssword",
@@ -82,6 +84,30 @@ def test_database_diagnostics_redact_connection_identifiers_and_secrets():
         "driver": "postgresql+psycopg2",
         "sslmode": "require",
     }
+
+
+def test_health_reports_primary_database_failure_without_leaking_identifiers(
+    monkeypatch, capsys
+):
+    def fail_connect():
+        raise RuntimeError(
+            'password authentication failed for user "db-user"; '
+            'connection to server at "db.example.com" (203.0.113.8)'
+        )
+
+    monkeypatch.setattr(database_module.engine, "connect", fail_connect)
+    monkeypatch.setattr(main_module.mongo, "get_mongo_db", lambda: None)
+
+    response = client.get("/health")
+
+    assert response.status_code == 503
+    assert response.json()["status"] == "error"
+    assert response.json()["postgresql_connected"] is False
+    log = capsys.readouterr().out
+    assert "password authentication failed" in log
+    assert "db-user" not in log
+    assert "db.example.com" not in log
+    assert "203.0.113.8" not in log
 
 
 @pytest.fixture(scope="module", autouse=True)

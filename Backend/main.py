@@ -1113,7 +1113,21 @@ def health_check():
             conn.execute(text("SELECT 1"))
             postgres_ok = True
     except Exception as exc:
-        print(f"[HEALTH] PostgreSQL check failed: {exc}")
+        original_exception = getattr(exc, "orig", None) or exc.__cause__ or exc
+        sqlstate = (
+            getattr(original_exception, "sqlstate", None)
+            or getattr(original_exception, "pgcode", None)
+            or "unavailable"
+        )
+        print(
+            "[HEALTH] PostgreSQL check failed "
+            f"driver={database.database_target['driver']} "
+            f"sslmode={database.database_target['sslmode']} "
+            f"cause_type={type(original_exception).__name__} "
+            f"sqlstate={sqlstate} "
+            f"detail={database.redact_database_error(str(original_exception), database.DATABASE_URL)}",
+            flush=True,
+        )
         postgres_ok = False
 
     try:
@@ -1124,8 +1138,8 @@ def health_check():
     except Exception:
         mongodb_ok = False
 
-    return {
-        "status": "ok",
+    health_response = {
+        "status": "ok" if postgres_ok else "error",
         "model_loaded": fabric_health.get("model_loaded", False),
         "model_name": fabric_health.get("model_name", "EfficientNet-B0"),
         "device": fabric_health.get("device", "unloaded"),
@@ -1135,5 +1149,9 @@ def health_check():
         "postgresql_connected": postgres_ok,
         "mongodb_connected": mongodb_ok
     }
+    return JSONResponse(
+        status_code=200 if postgres_ok else 503,
+        content=health_response,
+    )
 
 
