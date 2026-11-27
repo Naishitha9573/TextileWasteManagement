@@ -12,7 +12,13 @@ from sqlalchemy.engine import make_url
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from main import app
-from database import configure_database_url, init_db, normalize_database_url
+from database import (
+    _database_target,
+    _redact_database_error,
+    configure_database_url,
+    init_db,
+    normalize_database_url,
+)
 import algorithms
 from app_datasets.dataset_loader import load_dataset_info, load_dataset_catalog
 
@@ -52,6 +58,30 @@ def test_external_postgres_url_defaults_to_ssl_without_overriding_explicit_mode(
     assert "sslmode" not in configured_local_url.query
     assert configured_explicit_url.drivername == "postgresql+psycopg2"
     assert configured_explicit_url.query["sslmode"] == "verify-full"
+
+
+def test_database_diagnostics_redact_connection_identifiers_and_secrets():
+    url = (
+        "postgresql+psycopg2://deploy-user:p%40ssword@db.example.com:5432/"
+        "textile_prod?sslmode=require"
+    )
+    diagnostic = _redact_database_error(
+        'password authentication failed for user "deploy-user" at '
+        '"db.example.com" (203.0.113.8), database "textile_prod"; '
+        "password=p@ssword",
+        url,
+    )
+
+    assert "password authentication failed" in diagnostic
+    assert "deploy-user" not in diagnostic
+    assert "db.example.com" not in diagnostic
+    assert "textile_prod" not in diagnostic
+    assert "p@ssword" not in diagnostic
+    assert "203.0.113.8" not in diagnostic
+    assert _database_target(url) == {
+        "driver": "postgresql+psycopg2",
+        "sslmode": "require",
+    }
 
 
 @pytest.fixture(scope="module", autouse=True)

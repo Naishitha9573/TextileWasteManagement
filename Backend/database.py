@@ -1,6 +1,8 @@
 import os
 import datetime
 import ipaddress
+import re
+from urllib.parse import quote, quote_plus
 from sqlalchemy.engine import make_url
 from sqlalchemy import create_engine, Column, Integer, String, Float, Boolean, ForeignKey, DateTime, func
 from sqlalchemy.ext.declarative import declarative_base
@@ -60,17 +62,67 @@ def configure_database_url(url: str) -> str:
     return normalized_url
 
 
+def _redact_database_error(message: str, url: str) -> str:
+    parsed_url = make_url(url)
+    sensitive_values = {
+        value
+        for value in (
+            parsed_url.host,
+            parsed_url.database,
+            parsed_url.username,
+            parsed_url.password,
+        )
+        if value
+    }
+    candidates = set()
+    for value in sensitive_values:
+        candidates.update((value, quote(value, safe=""), quote_plus(value, safe="")))
+    for value in sorted(candidates, key=len, reverse=True):
+        message = re.sub(re.escape(value), "[REDACTED]", message, flags=re.IGNORECASE)
+
+    message = re.sub(
+        r"(?i)(postgres(?:ql)?(?:\+\w+)?://)[^/\s@]+@",
+        r"\1[REDACTED]@",
+        message,
+    )
+    message = re.sub(
+        r"(?i)(\b(?:password|passwd|pwd|sslpassword|token|secret)\s*[=:]\s*)"
+        r"(?:\"[^\"]*\"|'[^']*'|[^\s,;]+)",
+        r"\1[REDACTED]",
+        message,
+    )
+    message = re.sub(
+        r"(?i)(\b(?:host|hostname|database|dbname|user|username)\s*[=:]\s*)"
+        r"(?:\"[^\"]*\"|'[^']*'|[^\s,;]+)",
+        r"\1[REDACTED]",
+        message,
+    )
+    message = re.sub(
+        r"(?i)(server at\s+)(?:\"[^\"]+\"|\S+)(?:\s+\([^)]*\))?",
+        r"\1[REDACTED]",
+        message,
+    )
+    message = re.sub(
+        r"(?i)(for user\s+)(?:\"[^\"]+\"|'[^']+'|\S+)",
+        r"\1[REDACTED]",
+        message,
+    )
+    message = re.sub(r"\b(?:\d{1,3}\.){3}\d{1,3}\b", "[REDACTED]", message)
+    message = re.sub(
+        r"(?i)(?<![0-9a-f:])(?:[0-9a-f]{0,4}:){2,}[0-9a-f:]{0,}(?![0-9a-f:])",
+        "[REDACTED]",
+        message,
+    )
+    return message
+
+
 DATABASE_URL = configure_database_url(raw_database_url)
 
 
-def _database_target(url: str) -> dict[str, str | bool]:
+def _database_target(url: str) -> dict[str, str]:
     parsed = make_url(url)
     return {
-        "configured": True,
         "driver": parsed.drivername,
-        "host": parsed.host or "n/a",
-        "port": str(parsed.port or "default"),
-        "database": parsed.database or "n/a",
         "sslmode": str(parsed.query.get("sslmode", "not_set")),
     }
 
@@ -78,9 +130,8 @@ def _database_target(url: str) -> dict[str, str | bool]:
 database_target = _database_target(DATABASE_URL)
 print(
     "[DATABASE] configured=yes "
-    f"driver={database_target['driver']} host={database_target['host']} "
-    f"port={database_target['port']} database={database_target['database']} "
-    f"sslmode={database_target['sslmode']}"
+    f"driver={database_target['driver']} sslmode={database_target['sslmode']}",
+    flush=True,
 )
 MONGODB_URL = os.getenv(
     "MONGODB_URL",
@@ -107,8 +158,20 @@ else:
         with engine.connect() as conn:
             pass
     except Exception as exc:
+        original_exception = getattr(exc, "orig", None) or exc.__cause__ or exc
+        sqlstate = (
+            getattr(original_exception, "sqlstate", None)
+            or getattr(original_exception, "pgcode", None)
+            or "unavailable"
+        )
         print(
-            f"[DATABASE] connection_failed type={type(exc).__name__}: {str(exc)}",
+            "[DATABASE] connection_failed "
+            f"driver={database_target['driver']} "
+            f"sslmode={database_target['sslmode']} "
+            f"exception_type={type(exc).__name__} "
+            f"cause_type={type(original_exception).__name__} "
+            f"sqlstate={sqlstate} "
+            f"detail={_redact_database_error(str(original_exception), DATABASE_URL)}",
             flush=True,
         )
         raise RuntimeError(
