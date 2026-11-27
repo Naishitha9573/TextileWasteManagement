@@ -196,8 +196,8 @@ def training_status(current_user: User = Depends(get_current_user)):
 
 @router.get("/model/status")
 def model_runtime_status():
-    """Runtime model availability endpoint (public; no secrets or paths)."""
-    service = get_fabric_classifier(load_model=False)
+    """Load the inference model on first dashboard status request, then report its real state."""
+    service = get_fabric_classifier()
     payload = service.health()
     payload["available"] = service.is_ready
     payload["architecture"] = "EfficientNet-B0"

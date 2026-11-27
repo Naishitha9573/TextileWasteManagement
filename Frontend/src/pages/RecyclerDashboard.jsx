@@ -118,6 +118,7 @@ export default function RecyclerDashboard() {
   };
   const handleImageAnalysis = async (batchId) => {
     setIsAnalyzing(true);
+    setBatchError('');
     try {
       const token = localStorage.getItem('token');
       const formData = new FormData();
@@ -137,9 +138,13 @@ export default function RecyclerDashboard() {
         setBatches(prev => prev.map(b => b.id === batchId ? updatedBatch : b));
         setSelectedBatch(updatedBatch);
         setUploadFile(null);
+      } else {
+        const payload = await res.json().catch(() => ({}));
+        setBatchError(payload.detail || 'Image analysis failed. Verify the image and try again.');
       }
     } catch (err) {
       console.error(err);
+      setBatchError('Unable to reach the classification service. Please try again.');
     } finally {
       setIsAnalyzing(false);
     }
@@ -392,13 +397,14 @@ export default function RecyclerDashboard() {
                   background: modelStatus.available ? 'rgba(16, 185, 129, 0.15)' : 'rgba(239, 68, 68, 0.15)',
                   color: modelStatus.available ? 'var(--accent-emerald)' : 'var(--accent-rose)'
                 }}>
-                  {modelStatus.available ? 'ML MODEL ACTIVE' : (modelStatus.model_status || 'UNAVAILABLE')}
+                  {modelStatus.available ? 'MODEL_READY' : (modelStatus.model_status || 'UNAVAILABLE')}
                 </span>
               </div>
               <div style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', display: 'grid', gap: '4px' }}>
                 <span>Architecture: {modelStatus.architecture || 'EfficientNet-B0'} ({modelStatus.device || 'unknown'})</span>
                 <span>Classes: {modelStatus.classes?.join(', ') || 'Unavailable until checkpoint loads'}</span>
-                <span>Model status: {modelStatus.model_loaded ? 'AVAILABLE' : 'MODEL_NOT_READY'}</span>
+                <span>Model status: {modelStatus.model_loaded ? 'MODEL_READY' : 'MODEL_NOT_READY'}</span>
+                {modelStatus.error && <span role="alert" style={{ color: 'var(--accent-rose)' }}>{modelStatus.error} ({modelStatus.load_stage || 'unknown stage'})</span>}
               </div>
             </div>
           )}
@@ -462,18 +468,45 @@ export default function RecyclerDashboard() {
                 // Analyzed State — ML classification and rule-engine recovery
                 // assessment are intentionally displayed as separate sections.
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+                  {batchError && <div role="alert" style={{ color: 'var(--accent-rose)', fontSize: '0.85rem' }}>{batchError}</div>}
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                    <label className="btn btn-secondary" style={{ cursor: 'pointer' }}>
+                      Upload image to reclassify
+                      <input
+                        type="file"
+                        accept="image/*"
+                        style={{ display: 'none' }}
+                        onChange={(e) => setUploadFile(e.target.files?.[0] || null)}
+                      />
+                    </label>
+                    {uploadFile && <span style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>{uploadFile.name}</span>}
+                    <button
+                      onClick={() => handleImageAnalysis(selectedBatch.id)}
+                      className="btn btn-primary"
+                      disabled={!uploadFile || isAnalyzing}
+                    >
+                      {isAnalyzing ? 'Classifying…' : 'Re-run classification'}
+                    </button>
+                  </div>
                   {(() => {
                     const mc = selectedBatch.analysis?.classification_report?.material_classification;
                     const source = mc?.source || selectedBatch.analysis?.prediction_source;
                     const mlActive = source === 'MODEL' && (mc?.model_available !== false);
-                    const mlUnavailable = !mlActive && (source === 'MODEL_NOT_AVAILABLE' || mc?.model_available === false);
-                    const materialModelStatus = mc?.model_status || (
-                      mc?.model_available === true || source === 'MODEL'
-                        ? 'AVAILABLE'
-                        : 'MODEL_NOT_READY'
-                    );
+                    const mlUnavailable = source === 'MODEL_NOT_AVAILABLE'
+                      || (source === 'MODEL' && mc?.model_available === false);
+                    const materialModelStatus = mlActive
+                      ? 'MODEL_READY'
+                      : mc?.model_status || 'MODEL_NOT_READY';
                     const probabilities = mc?.probabilities && Object.keys(mc.probabilities).length > 0 ? mc.probabilities : null;
                     const maxProb = probabilities ? Math.max(...Object.values(probabilities)) : 0;
+                    const topPredictions = Array.isArray(mc?.top_predictions) && mc.top_predictions.length > 0
+                      ? mc.top_predictions
+                      : probabilities
+                        ? Object.entries(probabilities)
+                            .sort(([, left], [, right]) => right - left)
+                            .slice(0, 3)
+                            .map(([class_name, confidence_percent]) => ({ class_name, confidence_percent }))
+                        : [];
 
                     return (
                       /* ── SECTION A: ML MATERIAL CLASSIFICATION ── */
@@ -501,6 +534,23 @@ export default function RecyclerDashboard() {
                             <div><strong>ML Confidence:</strong> {mc?.confidence ?? selectedBatch.analysis?.material_confidence ?? '—'}% ({mc?.confidence_status || selectedBatch.analysis?.confidence_status || 'N/A'})</div>
                             <div><strong>Model:</strong> {mc?.model_name || 'EfficientNet-B0'}</div>
                             <div><strong>Model Status:</strong> {materialModelStatus}</div>
+                            {topPredictions.length > 0 && (
+                              <div style={{ marginTop: '6px', display: 'grid', gap: '4px' }}>
+                                <span style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>Top 3 model predictions</span>
+                                {topPredictions.map((prediction) => (
+                                  <div key={prediction.class_name} style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.78rem' }}>
+                                    <span>{prediction.class_name}</span>
+                                    <span>
+                                      {prediction.confidence_percent != null
+                                        ? `${Number(prediction.confidence_percent).toFixed(1)}%`
+                                        : prediction.confidence != null
+                                          ? `${(Number(prediction.confidence) * 100).toFixed(1)}%`
+                                          : '—'}
+                                    </span>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
                             {probabilities && (
                               <div style={{ marginTop: '6px', display: 'grid', gap: '4px' }}>
                                 <span style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>Class probability distribution</span>

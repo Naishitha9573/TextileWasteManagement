@@ -14,8 +14,14 @@ services:
         sync: false
       - key: CORS_ORIGINS
         value: https://textile-waste-psi.vercel.app
-      - key: FABRIC_MODEL_URL
-        value: https://huggingface.co/Naishitha12/best_efficientnet_b0_class_aware_finetune_v1/resolve/main/best_efficientnet_b0_class_aware_finetune_v1.pth
+      - key: HF_REPO_ID
+        value: Naishitha12/best_efficientnet_b0_class_aware_finetune_v1
+      - key: HF_TOKEN
+        sync: false
+      - key: HF_MODEL_FILENAME
+        value: best_efficientnet_b0_class_aware_finetune_v1.pth
+      - key: HF_HOME
+        value: /tmp/huggingface
       - key: SEED_DEMO_DATA
         value: "false"
 

@@ -131,6 +131,32 @@ def test_health_reports_lazy_model_state_without_loading_runtime(monkeypatch):
     assert payload["model_available"] is payload["checkpoint_available"]
 
 
+def test_health_logs_fabric_status_exception_without_exposing_details(
+    monkeypatch, capsys
+):
+    secret_detail = "sensitive diagnostic detail"
+
+    class FailingClassifier:
+        def health(self):
+            raise RuntimeError(secret_detail)
+
+    monkeypatch.setattr(
+        main_module,
+        "get_fabric_classifier",
+        lambda load_model=False: FailingClassifier(),
+    )
+    monkeypatch.setattr(main_module.mongo, "get_mongo_db", lambda: None)
+
+    response = client.get("/health")
+    captured = capsys.readouterr()
+
+    assert response.status_code == 200
+    assert response.json()["model_status"] == "unavailable"
+    assert "[HEALTH] Fabric status check failed exception=RuntimeError" in captured.out
+    assert "sensitive diagnostic detail" not in captured.out
+    assert "sensitive diagnostic detail" not in captured.err
+
+
 @pytest.fixture(scope="module", autouse=True)
 def setup_db():
     # conftest.py pins DATABASE_URL to an explicit isolated test database
@@ -303,21 +329,84 @@ def test_vercel_frontend_cors_preflight():
     assert "content-type" in response.headers["access-control-allow-headers"].lower()
 
 
-def test_model_status_does_not_load_model_runtime(monkeypatch):
+def test_model_status_loads_classifier_before_reporting_ready(monkeypatch):
     from app.services import fabric_classifier
 
     monkeypatch.setattr(fabric_classifier, "_classifier", None)
+    expected_classes = [
+        "Cotton", "Denim", "Fleece", "Nylon", "Polyester",
+        "Silk", "Terrycloth", "Viscose", "Wool",
+    ]
 
-    def fail_if_loaded(self):
-        pytest.fail("Model status should not load the ML runtime")
+    def load_model(self):
+        self.model = object()
+        self.class_names = expected_classes
+        self.device = "cpu"
 
-    monkeypatch.setattr(fabric_classifier.FabricClassifier, "_load_runtime", fail_if_loaded)
+    monkeypatch.setattr(fabric_classifier.FabricClassifier, "_load_runtime", load_model)
     response = client.get("/api/model/status")
+    payload = response.json()
 
     assert response.status_code == 200
-    assert response.json()["model_loaded"] is False
-    assert response.json()["available"] is False
-    assert response.json()["model_status"] in {"deferred", "checkpoint_missing"}
+    assert payload["model_loaded"] is True
+    assert payload["available"] is True
+    assert payload["model_status"] == "loaded"
+    assert payload["status"] == "AVAILABLE"
+    assert payload["classes"] == expected_classes
+
+
+def test_batch_classification_report_includes_top_three_percentages(monkeypatch):
+    from app.services import fabric_classifier
+
+    classes = [
+        "Cotton", "Denim", "Fleece", "Nylon", "Polyester",
+        "Silk", "Terrycloth", "Viscose", "Wool",
+    ]
+    top_predictions = [
+        {"class_name": "Nylon", "confidence": 0.6},
+        {"class_name": "Polyester", "confidence": 0.2},
+        {"class_name": "Cotton", "confidence": 0.1},
+    ]
+
+    class FakeClassifier:
+        is_ready = True
+        class_names = classes
+
+        def health(self):
+            return {"model_name": "EfficientNet-B0"}
+
+        def predict(self, image):
+            return {
+                "success": True,
+                "prediction": top_predictions[0],
+                "top_predictions": top_predictions,
+                "probabilities": {
+                    "Cotton": 0.1,
+                    "Denim": 0.02,
+                    "Fleece": 0.01,
+                    "Nylon": 0.6,
+                    "Polyester": 0.2,
+                    "Silk": 0.02,
+                    "Terrycloth": 0.01,
+                    "Viscose": 0.02,
+                    "Wool": 0.02,
+                },
+            }
+
+    monkeypatch.setattr(fabric_classifier, "get_fabric_classifier", lambda: FakeClassifier())
+    image_buffer = io.BytesIO()
+    Image.new("RGB", (224, 224), color="blue").save(image_buffer, format="JPEG")
+    batch = type("Batch", (), {"fabric_type": "Cotton", "condition": "Good"})()
+
+    report = algorithms.generate_classification_report(batch, image_bytes=image_buffer.getvalue())
+    material = report["material_classification"]
+
+    assert material["source"] == "MODEL"
+    assert material["top_predictions"] == [
+        {"class_name": "Nylon", "confidence_percent": 60.0},
+        {"class_name": "Polyester", "confidence_percent": 20.0},
+        {"class_name": "Cotton", "confidence_percent": 10.0},
+    ]
 
 
 def test_model_status_reports_load_failure_even_when_checkpoint_exists(monkeypatch):

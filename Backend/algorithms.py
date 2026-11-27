@@ -145,6 +145,13 @@ def generate_classification_report(batch, image_bytes: bytes = None, filename: s
                     "all_probabilities": {name: value * 100 for name, value in prediction_result["probabilities"].items()},
                     "probabilities": {name: value * 100 for name, value in prediction_result["probabilities"].items()},
                     "probability_ratios": prediction_result["probabilities"],
+                    "top_predictions": [
+                        {
+                            "class_name": item["class_name"],
+                            "confidence_percent": item["confidence"] * 100,
+                        }
+                        for item in prediction_result["top_predictions"]
+                    ],
                     "model_name": "EfficientNet-B0",
                     "num_classes": len(classifier.class_names),
                     "supported_classes": list(classifier.class_names),
@@ -239,6 +246,7 @@ def generate_classification_report(batch, image_bytes: bytes = None, filename: s
             "fiber_composition": prediction.get("fiber_composition", "Mixed Fibers"),
             "probabilities": prediction.get("probabilities", {}),
             "probability_ratios": prediction.get("probability_ratios"),
+            "top_predictions": prediction.get("top_predictions", []),
             "hinted_fabric": fabric_type_hint,
             "source": material_source,
             "model_version": prediction.get("model_version"),

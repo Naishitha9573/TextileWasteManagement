@@ -6,6 +6,7 @@ print("[BOOT] Python fault handler enabled", flush=True)
 print("[BOOT] importing standard and FastAPI dependencies...", flush=True)
 import os
 import datetime 
+import traceback
 from typing import List, Optional
 from types import SimpleNamespace
 from fastapi import FastAPI, Depends, HTTPException, status, File, UploadFile, Form
@@ -1119,7 +1120,13 @@ def health_check():
     """Health check endpoint for Render service monitoring."""
     try:
         fabric_health = get_fabric_classifier(load_model=False).health()
-    except Exception:
+    except Exception as exc:
+        print(
+            f"[HEALTH] Fabric status check failed "
+            f"exception={type(exc).__name__}",
+            flush=True,
+        )
+        traceback.print_tb(exc.__traceback__)
         fabric_health = {
             "model_loaded": False,
             "model_available": False,
@@ -1128,6 +1135,8 @@ def health_check():
             "model_name": "EfficientNet-B0",
             "device": "unloaded",
             "num_classes": 9,
+            "checkpoint_source": "unavailable",
+            "load_stage": "unavailable",
         }
 
     postgres_ok = False
@@ -1168,6 +1177,10 @@ def health_check():
         "model_loaded": fabric_health.get("model_loaded", False),
         "model_available": fabric_health.get("model_available", False),
         "checkpoint_available": fabric_health.get("checkpoint_available", False),
+        "checkpoint_source_configured": fabric_health.get("checkpoint_source_configured", False),
+        "remote_checkpoint_configured": fabric_health.get("remote_checkpoint_configured", False),
+        "checkpoint_source": fabric_health.get("checkpoint_source", "unknown"),
+        "model_load_stage": fabric_health.get("load_stage", "unknown"),
         "model_status": fabric_health.get("model_status", "unknown"),
         "model_name": fabric_health.get("model_name", "EfficientNet-B0"),
         "device": fabric_health.get("device", "unloaded"),
