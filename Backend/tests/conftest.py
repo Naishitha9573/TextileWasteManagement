@@ -11,6 +11,7 @@ This must run before any application module is imported.
 """
 
 import os
+import secrets
 import sys
 
 import pytest
@@ -22,6 +23,7 @@ TEST_DB_FILE = os.path.join(BACKEND_DIR, "test_textile_waste.db")
 TEST_DATABASE_URL = os.getenv("TEST_DATABASE_URL", f"sqlite:///{TEST_DB_FILE}")
 
 os.environ["DATABASE_URL"] = TEST_DATABASE_URL
+os.environ.setdefault("SECRET_KEY", secrets.token_urlsafe(32))
 
 
 @pytest.fixture(scope="session", autouse=True)

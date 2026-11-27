@@ -1,19 +1,40 @@
 import sys
 import io
 import os
+import uuid
 import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
+from sqlalchemy.engine import make_url
 
 # Add Backend folder to path for import convenience
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from main import app
-from database import init_db
+from database import configure_database_url, init_db, normalize_database_url
 import algorithms
 from app_datasets.dataset_loader import load_dataset_info, load_dataset_catalog
 
 client = TestClient(app)
+
+
+def test_postgres_url_normalization():
+    url = "postgres://user:password@db.example.com:5432/textile"
+
+    assert normalize_database_url(url) == "postgresql://user:password@db.example.com:5432/textile"
+    assert normalize_database_url("postgresql://db.example.com/textile") == "postgresql://db.example.com/textile"
+    assert make_url(normalize_database_url(url)).get_driver_name() == "psycopg2"
+
+
+def test_external_postgres_url_defaults_to_ssl_without_overriding_explicit_mode():
+    external_url = "postgresql://user:password@db.example.com:5432/textile"
+    local_url = "postgresql://user:password@database:5432/textile"
+    explicit_url = f"{external_url}?sslmode=verify-full"
+
+    assert "sslmode=require" in configure_database_url(external_url)
+    assert configure_database_url(local_url) == local_url
+    assert "sslmode=verify-full" in configure_database_url(explicit_url)
+
 
 @pytest.fixture(scope="module", autouse=True)
 def setup_db():
@@ -136,19 +157,55 @@ def test_auth_and_routing():
     batches = res_batches.json()
     assert len(batches) >= 0
 
+    res_dashboard = client.get("/api/analytics/executive", headers=headers)
+    assert res_dashboard.status_code == 200
+
+
+def test_registration_and_password_login():
+    username = f"deploy-check-{uuid.uuid4().hex}"
+    email = f"{username}@example.org"
+    payload = {
+        "username": username,
+        "email": email,
+        "password": "test-password-for-isolated-suite",
+        "role": "Recycling Facility Operator",
+    }
+
+    registration = client.post("/api/auth/register", json=payload)
+    assert registration.status_code == 200
+
+    login = client.post(
+        "/api/auth/token",
+        json={"username": username, "password": payload["password"]},
+    )
+    assert login.status_code == 200
+    assert login.json()["access_token"]
+
+
+def test_health_aliases_and_api_docs():
+    for path in ("/health", "/api/health"):
+        response = client.get(path)
+        assert response.status_code == 200
+        assert response.json()["status"] == "ok"
+
+    assert client.get("/docs").status_code == 200
+
 
 def test_vercel_frontend_cors_preflight():
     origin = "https://textile-waste-psi.vercel.app"
     response = client.options(
-        "/api/auth/me",
+        "/api/auth/token",
         headers={
             "Origin": origin,
-            "Access-Control-Request-Method": "GET",
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "content-type,authorization",
         },
     )
 
     assert response.status_code == 200
     assert response.headers["access-control-allow-origin"] == origin
+    assert "POST" in response.headers["access-control-allow-methods"]
+    assert "content-type" in response.headers["access-control-allow-headers"].lower()
 
 
 def test_model_status_does_not_load_model_runtime(monkeypatch):
@@ -189,6 +246,34 @@ def test_analyze_endpoint_returns_unified_material_and_garment_status():
     assert payload["garment_analysis"]["category"] is None
     assert payload["waste_classification"]["source"] == "RULE_ENGINE"
     assert payload["recommendation"]["source"] == "RULE_ENGINE"
+
+
+def test_fabric_prediction_endpoint_returns_model_output_or_explicit_not_ready():
+    login_res = client.post("/api/auth/token", json={"username": "recycler", "password": "recycler123"})
+    assert login_res.status_code == 200
+    token = login_res.json()["access_token"]
+
+    image = Image.new("RGB", (224, 224), color="blue")
+    image_bytes = io.BytesIO()
+    image.save(image_bytes, format="JPEG")
+
+    response = client.post(
+        "/api/predict",
+        headers={"Authorization": f"Bearer {token}"},
+        files={"file": ("fabric.jpg", image_bytes.getvalue(), "image/jpeg")},
+    )
+    assert response.status_code == 200
+
+    payload = response.json()
+    if payload.get("error") == "MODEL_NOT_READY":
+        assert payload["prediction"] is None
+    else:
+        assert payload["success"] is True
+        assert payload["prediction"]["class_name"] in {
+            "Cotton", "Denim", "Fleece", "Nylon", "Polyester",
+            "Silk", "Terrycloth", "Viscose", "Wool",
+        }
+        assert 0.0 <= payload["prediction"]["confidence"] <= 1.0
 
 def test_batch_creation_and_analysis():
     # Login as recycler

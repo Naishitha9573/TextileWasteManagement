@@ -1,5 +1,6 @@
 import os
 import datetime
+import ipaddress
 from sqlalchemy.engine import make_url
 from sqlalchemy import create_engine, Column, Integer, String, Float, Boolean, ForeignKey, DateTime, func
 from sqlalchemy.ext.declarative import declarative_base
@@ -23,13 +24,39 @@ if not raw_database_url:
 
 def normalize_database_url(url: str) -> str:
     if url.startswith("postgres://"):
-        return "postgresql+psycopg2://" + url[len("postgres://"):]
-    if url.startswith("postgresql://"):
-        return "postgresql+psycopg2://" + url[len("postgresql://"):]
+        return "postgresql://" + url[len("postgres://"):]
     return url
 
 
-DATABASE_URL = normalize_database_url(raw_database_url)
+def _is_external_postgres_host(host: str | None) -> bool:
+    if not host:
+        return False
+
+    normalized_host = host.lower()
+    if normalized_host in {"localhost", "host.docker.internal"} or normalized_host.endswith(".local"):
+        return False
+
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return "." in host
+    return address.is_global
+
+
+def configure_database_url(url: str) -> str:
+    normalized_url = normalize_database_url(url)
+    parsed_url = make_url(normalized_url)
+    if (
+        parsed_url.drivername.startswith("postgresql")
+        and "sslmode" not in parsed_url.query
+        and _is_external_postgres_host(parsed_url.host)
+    ):
+        parsed_url = parsed_url.set(query={**parsed_url.query, "sslmode": "require"})
+        return parsed_url.render_as_string(hide_password=False)
+    return normalized_url
+
+
+DATABASE_URL = configure_database_url(raw_database_url)
 
 
 def _database_target(url: str) -> dict[str, str | bool]:
@@ -65,11 +92,21 @@ if _IS_SQLITE:
     )
 else:
     try:
-        engine = create_engine(DATABASE_URL, pool_pre_ping=True)
+        engine = create_engine(
+            DATABASE_URL,
+            pool_pre_ping=True,
+            pool_size=5,
+            max_overflow=5,
+            pool_timeout=30,
+            pool_recycle=1800,
+        )
         with engine.connect() as conn:
             pass
     except Exception as exc:
-        print(f"[DATABASE] connection_failed type={type(exc).__name__}")
+        print(
+            f"[DATABASE] connection_failed type={type(exc).__name__}: {str(exc)}",
+            flush=True,
+        )
         raise RuntimeError(
             "Cannot connect to the primary PostgreSQL database "
             "provided by DATABASE_URL. Check that the server is running and that "
