@@ -1103,7 +1103,15 @@ def health_check():
     try:
         fabric_health = get_fabric_classifier(load_model=False).health()
     except Exception:
-        fabric_health = {"model_loaded": False, "model_name": "EfficientNet-B0", "device": "unloaded", "num_classes": 9}
+        fabric_health = {
+            "model_loaded": False,
+            "model_available": False,
+            "checkpoint_available": False,
+            "model_status": "unavailable",
+            "model_name": "EfficientNet-B0",
+            "device": "unloaded",
+            "num_classes": 9,
+        }
 
     postgres_ok = False
     mongodb_ok = False
@@ -1141,6 +1149,9 @@ def health_check():
     health_response = {
         "status": "ok" if postgres_ok else "error",
         "model_loaded": fabric_health.get("model_loaded", False),
+        "model_available": fabric_health.get("model_available", False),
+        "checkpoint_available": fabric_health.get("checkpoint_available", False),
+        "model_status": fabric_health.get("model_status", "unknown"),
         "model_name": fabric_health.get("model_name", "EfficientNet-B0"),
         "device": fabric_health.get("device", "unloaded"),
         "num_classes": fabric_health.get("num_classes", 9),

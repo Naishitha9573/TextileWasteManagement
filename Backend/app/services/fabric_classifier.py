@@ -5,6 +5,7 @@ print("[FABRIC] module import started", flush=True)
 
 import json
 import os
+import threading
 import traceback
 from pathlib import Path
 from typing import Any
@@ -39,6 +40,8 @@ class FabricClassifier:
         self._torch: Any | None = None
         self._models: Any | None = None
         self._transforms: Any | None = None
+        self._load_lock = threading.Lock()
+        self._loading = False
         self.device: Any = "unloaded"
         self.model: Any | None = None
         self.class_names: list[str] = []
@@ -55,25 +58,36 @@ class FabricClassifier:
         Render Free has only 512 MB RAM, so importing PyTorch or constructing the
         EfficientNet model during FastAPI startup can terminate the service.
         """
-        if self._torch is not None:
-            return
-        print("[FABRIC] importing torch for inference...", flush=True)
-        import torch
-        from torchvision import models, transforms
+        with self._load_lock:
+            if self._torch is not None or self.load_error is not None:
+                return
+            self._loading = True
+            try:
+                print("[FABRIC] importing torch for inference...", flush=True)
+                import torch
+                from torchvision import models, transforms
 
-        self._torch = torch
-        self._models = models
-        self._transforms = transforms
-        self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-        print(f"[FABRIC] device selected: {self.device}", flush=True)
-        self.transform = transforms.Compose([
-            transforms.Resize(round(224 * 256 / 224)),
-            transforms.CenterCrop(224),
-            transforms.ToTensor(),
-            transforms.Normalize([0.485, 0.456, 0.406], [0.229, 0.224, 0.225]),
-        ])
-        self._load()
-        print(f"[FABRIC] classifier load completed; ready={self.is_ready}", flush=True)
+                self._torch = torch
+                self._models = models
+                self._transforms = transforms
+                self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+                print(f"[FABRIC] device selected: {self.device}", flush=True)
+                self.transform = transforms.Compose([
+                    transforms.Resize(round(224 * 256 / 224)),
+                    transforms.CenterCrop(224),
+                    transforms.ToTensor(),
+                    transforms.Normalize([0.485, 0.456, 0.406], [0.229, 0.224, 0.225]),
+                ])
+                self._load()
+                print(f"[FABRIC] classifier load completed; ready={self.is_ready}", flush=True)
+            except Exception as exc:
+                self.model = None
+                self.class_names = []
+                self.load_error = f"{type(exc).__name__}: {exc}"
+                print(f"[FABRIC] MODEL LOAD FAILED: {self.load_error}", flush=True)
+                traceback.print_exc()
+            finally:
+                self._loading = False
 
     def _load(self) -> None:
         print(f"[FABRIC] resolving checkpoint path; cwd={Path.cwd()}", flush=True)
@@ -166,14 +180,30 @@ class FabricClassifier:
 
     def health(self) -> dict[str, Any]:
         has_file = self.checkpoint_exists()
+        if self.is_ready:
+            model_status = "loaded"
+        elif self.load_error:
+            model_status = "load_failed"
+        elif self._loading:
+            model_status = "loading"
+        elif has_file:
+            model_status = "deferred"
+        else:
+            model_status = "checkpoint_missing"
         return {
             "status": "ok",
+            "model_status": model_status,
             "model_loaded": self.is_ready,
-            "model_available": self.is_ready or has_file,
+            "model_available": self.is_ready or (has_file and not self.load_error),
+            "checkpoint_available": has_file,
             "model_name": "EfficientNet-B0",
             "device": str(self.device),
             "num_classes": len(self.class_names) if self.is_ready else 9,
-            "error": self.load_error if (not self.is_ready and not has_file) else None,
+            "error": (
+                "Model initialization failed; see server logs"
+                if self.load_error
+                else None
+            ),
         }
 
     def predict(self, image: Image.Image) -> dict[str, Any]:
@@ -213,15 +243,18 @@ class FabricClassifier:
 
 
 _classifier: FabricClassifier | None = None
+_classifier_lock = threading.Lock()
 
 
 def get_fabric_classifier(load_model: bool = True) -> FabricClassifier:
     global _classifier
-    if _classifier is None:
-        _classifier = FabricClassifier(load_model=load_model)
-    elif load_model and _classifier._torch is None:
-        _classifier._load_runtime()
-    return _classifier
+    with _classifier_lock:
+        if _classifier is None:
+            _classifier = FabricClassifier(load_model=False)
+        classifier = _classifier
+    if load_model:
+        classifier._load_runtime()
+    return classifier
 
 
 print("[FABRIC] module import completed", flush=True)

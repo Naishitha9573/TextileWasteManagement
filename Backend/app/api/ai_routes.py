@@ -201,7 +201,7 @@ def model_runtime_status():
     """Runtime model availability endpoint (public; no secrets or paths)."""
     service = get_fabric_classifier(load_model=False)
     payload = service.health()
-    payload["available"] = service.is_ready or service.checkpoint_exists()
+    payload["available"] = service.is_ready
     payload["architecture"] = "EfficientNet-B0"
     payload["classes"] = list(service.class_names) if service.is_ready else None
     payload["status"] = "AVAILABLE" if payload["available"] else "MODEL_NOT_READY"

@@ -3,6 +3,9 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+from concurrent.futures import ThreadPoolExecutor
+import threading
+import time
 
 import pytest
 from PIL import Image
@@ -26,6 +29,33 @@ def test_classifier_status_does_not_load_model_runtime(monkeypatch: pytest.Monke
     classifier = fabric_classifier.get_fabric_classifier(load_model=False)
 
     assert classifier.health()["model_loaded"] is False
+    assert classifier.health()["model_status"] in {"deferred", "checkpoint_missing"}
+
+
+def test_concurrent_first_access_uses_one_classifier_and_one_load(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(fabric_classifier, "_classifier", None)
+    load_count = 0
+    count_lock = threading.Lock()
+
+    def fake_load_model(self: FabricClassifier) -> None:
+        nonlocal load_count
+        with count_lock:
+            load_count += 1
+        time.sleep(0.02)
+        self.model = object()
+        self.class_names = [
+            "Cotton", "Denim", "Fleece", "Nylon", "Polyester",
+            "Silk", "Terrycloth", "Viscose", "Wool",
+        ]
+
+    monkeypatch.setattr(FabricClassifier, "_load", fake_load_model)
+    with ThreadPoolExecutor(max_workers=4) as executor:
+        classifiers = list(executor.map(lambda _: fabric_classifier.get_fabric_classifier(), range(8)))
+
+    assert all(classifier is classifiers[0] for classifier in classifiers)
+    assert load_count == 1
 
 
 @pytest.mark.skipif(not CHECKPOINT.is_file() or SAMPLE is None, reason="trained checkpoint or test image is not available")

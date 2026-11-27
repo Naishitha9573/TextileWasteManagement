@@ -110,6 +110,27 @@ def test_health_reports_primary_database_failure_without_leaking_identifiers(
     assert "203.0.113.8" not in log
 
 
+def test_health_reports_lazy_model_state_without_loading_runtime(monkeypatch):
+    from app.services import fabric_classifier
+
+    monkeypatch.setattr(fabric_classifier, "_classifier", None)
+
+    def fail_if_loaded(self):
+        pytest.fail("Health check should not load the ML runtime")
+
+    monkeypatch.setattr(fabric_classifier.FabricClassifier, "_load_runtime", fail_if_loaded)
+    monkeypatch.setattr(main_module.mongo, "get_mongo_db", lambda: None)
+
+    response = client.get("/health")
+    payload = response.json()
+
+    assert response.status_code == 200
+    assert payload["model_loaded"] is False
+    assert payload["device"] == "unloaded"
+    assert payload["model_status"] in {"deferred", "checkpoint_missing"}
+    assert payload["model_available"] is payload["checkpoint_available"]
+
+
 @pytest.fixture(scope="module", autouse=True)
 def setup_db():
     # conftest.py pins DATABASE_URL to an explicit isolated test database
@@ -295,6 +316,28 @@ def test_model_status_does_not_load_model_runtime(monkeypatch):
 
     assert response.status_code == 200
     assert response.json()["model_loaded"] is False
+    assert response.json()["available"] is False
+    assert response.json()["model_status"] in {"deferred", "checkpoint_missing"}
+
+
+def test_model_status_reports_load_failure_even_when_checkpoint_exists(monkeypatch):
+    from app.services import fabric_classifier
+
+    classifier = fabric_classifier.FabricClassifier(load_model=False)
+    classifier.load_error = "ValueError: failed to load /models/private-checkpoint.pth"
+    monkeypatch.setattr(fabric_classifier, "_classifier", classifier)
+    monkeypatch.setattr(classifier, "checkpoint_exists", lambda: True)
+
+    response = client.get("/api/model/status")
+    payload = response.json()
+
+    assert response.status_code == 200
+    assert payload["checkpoint_available"] is True
+    assert payload["model_loaded"] is False
+    assert payload["available"] is False
+    assert payload["model_status"] == "load_failed"
+    assert payload["error"] == "Model initialization failed; see server logs"
+    assert "/models/private-checkpoint.pth" not in response.text
 
 
 def test_analyze_endpoint_returns_unified_material_and_garment_status():
@@ -322,7 +365,7 @@ def test_analyze_endpoint_returns_unified_material_and_garment_status():
     assert payload["recommendation"]["source"] == "RULE_ENGINE"
 
 
-def test_fabric_prediction_endpoint_returns_model_output_or_explicit_not_ready():
+def test_fabric_prediction_endpoint_returns_model_output_or_explicit_not_ready(monkeypatch):
     login_res = client.post("/api/auth/token", json={"username": "recycler", "password": "recycler123"})
     assert login_res.status_code == 200
     token = login_res.json()["access_token"]
@@ -343,11 +386,26 @@ def test_fabric_prediction_endpoint_returns_model_output_or_explicit_not_ready()
         assert payload["prediction"] is None
     else:
         assert payload["success"] is True
+        expected_classes = {
+            "Cotton", "Denim", "Fleece", "Nylon", "Polyester",
+            "Silk", "Terrycloth", "Viscose", "Wool",
+        }
         assert payload["prediction"]["class_name"] in {
             "Cotton", "Denim", "Fleece", "Nylon", "Polyester",
             "Silk", "Terrycloth", "Viscose", "Wool",
         }
         assert 0.0 <= payload["prediction"]["confidence"] <= 1.0
+        assert set(payload["probabilities"]) == expected_classes
+
+        monkeypatch.setattr(main_module.mongo, "get_mongo_db", lambda: None)
+        model_status = client.get("/api/model/status").json()
+        health_status = client.get("/health").json()
+        assert model_status["model_loaded"] is True
+        assert model_status["model_status"] == "loaded"
+        assert model_status["available"] is True
+        assert health_status["model_loaded"] is True
+        assert health_status["device"] != "unloaded"
+        assert health_status["num_classes"] == 9
 
 def test_batch_creation_and_analysis():
     # Login as recycler
