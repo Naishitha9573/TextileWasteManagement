@@ -215,10 +215,12 @@ class FabricClassifier:
 _classifier: FabricClassifier | None = None
 
 
-def get_fabric_classifier() -> FabricClassifier:
+def get_fabric_classifier(load_model: bool = True) -> FabricClassifier:
     global _classifier
     if _classifier is None:
-        _classifier = FabricClassifier(load_model=True)
+        _classifier = FabricClassifier(load_model=load_model)
+    elif load_model and _classifier._torch is None:
+        _classifier._load_runtime()
     return _classifier
 
 

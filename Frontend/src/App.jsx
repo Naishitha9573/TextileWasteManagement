@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { ShieldAlert, LogOut, Key, ArrowRight, UserCheck, Sparkles } from 'lucide-react';
+import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import RecyclerDashboard from './pages/RecyclerDashboard';
 import SustainabilityDashboard from './pages/SustainabilityDashboard';
 import ManufacturerDashboard from './pages/ManufacturerDashboard';
@@ -13,6 +14,8 @@ import Reports from './pages/Reports';
 import NotificationCenter from './components/NotificationCenter';
 
 export default function App() {
+  const location = useLocation();
+  const navigate = useNavigate();
   const [token, setToken] = useState(localStorage.getItem('token') || '');
   const [user, setUser] = useState(null);
   const [role, setRole] = useState(localStorage.getItem('role') || '');
@@ -25,7 +28,13 @@ export default function App() {
   const [signupRole, setSignupRole] = useState('Recycling Facility Operator');
   const [error, setError] = useState('');
   const [authLoading, setAuthLoading] = useState(false);
-  const [activeView, setActiveView] = useState('dashboard');
+  const activeView = {
+    '/dashboard': 'dashboard',
+    '/executive': 'executive',
+    '/inventory': 'inventory',
+    '/datasets': 'datasets',
+    '/reports': 'reports',
+  }[location.pathname] || 'dashboard';
 
   const fetchProfile = async (authToken) => {
     try {
@@ -172,17 +181,17 @@ export default function App() {
     }
   };
 
-  const renderView = () => {
-    if (activeView === 'inventory') {
-      return <Inventory />;
-    }
-    if (activeView === 'datasets') {
-      return <Datasets />;
-    }
-    if (activeView === 'executive') return <ExecutiveDashboard />;
-    if (activeView === 'reports') return <Reports />;
-    return renderDashboard();
-  };
+  const renderView = () => (
+    <Routes>
+      <Route path="/" element={<Navigate to="/dashboard" replace />} />
+      <Route path="/dashboard" element={renderDashboard()} />
+      <Route path="/executive" element={<ExecutiveDashboard />} />
+      <Route path="/inventory" element={<Inventory />} />
+      <Route path="/datasets" element={<Datasets />} />
+      <Route path="/reports" element={<Reports />} />
+      <Route path="*" element={<Navigate to="/dashboard" replace />} />
+    </Routes>
+  );
 
   if (!token) {
     // RENDER LOGIN / REGISTER CARD
@@ -334,11 +343,11 @@ export default function App() {
         </div>
 
         <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-          <button className={`btn ${activeView === 'dashboard' ? 'btn-primary' : 'btn-secondary'}`} onClick={() => setActiveView('dashboard')}>Dashboard</button>
-          <button className={`btn ${activeView === 'executive' ? 'btn-primary' : 'btn-secondary'}`} onClick={() => setActiveView('executive')}>Executive</button>
-          <button className={`btn ${activeView === 'inventory' ? 'btn-primary' : 'btn-secondary'}`} onClick={() => setActiveView('inventory')}>Inventory</button>
-          <button className={`btn ${activeView === 'datasets' ? 'btn-primary' : 'btn-secondary'}`} onClick={() => setActiveView('datasets')}>Datasets</button>
-          <button className={`btn ${activeView === 'reports' ? 'btn-primary' : 'btn-secondary'}`} onClick={() => setActiveView('reports')}>Reports</button>
+          <button className={`btn ${activeView === 'dashboard' ? 'btn-primary' : 'btn-secondary'}`} onClick={() => navigate('/dashboard')}>Dashboard</button>
+          <button className={`btn ${activeView === 'executive' ? 'btn-primary' : 'btn-secondary'}`} onClick={() => navigate('/executive')}>Executive</button>
+          <button className={`btn ${activeView === 'inventory' ? 'btn-primary' : 'btn-secondary'}`} onClick={() => navigate('/inventory')}>Inventory</button>
+          <button className={`btn ${activeView === 'datasets' ? 'btn-primary' : 'btn-secondary'}`} onClick={() => navigate('/datasets')}>Datasets</button>
+          <button className={`btn ${activeView === 'reports' ? 'btn-primary' : 'btn-secondary'}`} onClick={() => navigate('/reports')}>Reports</button>
         </div>
 
         {/* Sandbox Role Switcher Panel */}

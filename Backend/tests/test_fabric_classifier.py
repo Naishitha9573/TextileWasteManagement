@@ -7,12 +7,25 @@ from pathlib import Path
 import pytest
 from PIL import Image
 
+import app.services.fabric_classifier as fabric_classifier
 from app.services.fabric_classifier import FabricClassifier
 
 
 ROOT = Path(__file__).resolve().parents[2]
 CHECKPOINT = ROOT / "models" / "best_efficientnet_b0_class_aware_finetune_v1.pth"
 SAMPLE = next((path for path in (ROOT / "dataset" / "processed" / "fabric_9class" / "test").rglob("*") if path.is_file()), None)
+
+
+def test_classifier_status_does_not_load_model_runtime(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(fabric_classifier, "_classifier", None)
+
+    def fail_if_loaded(self: FabricClassifier) -> None:
+        pytest.fail("Status check should not load the ML runtime")
+
+    monkeypatch.setattr(FabricClassifier, "_load_runtime", fail_if_loaded)
+    classifier = fabric_classifier.get_fabric_classifier(load_model=False)
+
+    assert classifier.health()["model_loaded"] is False
 
 
 @pytest.mark.skipif(not CHECKPOINT.is_file() or SAMPLE is None, reason="trained checkpoint or test image is not available")

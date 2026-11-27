@@ -137,6 +137,35 @@ def test_auth_and_routing():
     assert len(batches) >= 0
 
 
+def test_vercel_frontend_cors_preflight():
+    origin = "https://textile-waste-psi.vercel.app"
+    response = client.options(
+        "/api/auth/me",
+        headers={
+            "Origin": origin,
+            "Access-Control-Request-Method": "GET",
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.headers["access-control-allow-origin"] == origin
+
+
+def test_model_status_does_not_load_model_runtime(monkeypatch):
+    from app.services import fabric_classifier
+
+    monkeypatch.setattr(fabric_classifier, "_classifier", None)
+
+    def fail_if_loaded(self):
+        pytest.fail("Model status should not load the ML runtime")
+
+    monkeypatch.setattr(fabric_classifier.FabricClassifier, "_load_runtime", fail_if_loaded)
+    response = client.get("/api/model/status")
+
+    assert response.status_code == 200
+    assert response.json()["model_loaded"] is False
+
+
 def test_analyze_endpoint_returns_unified_material_and_garment_status():
     login_res = client.post("/api/auth/token", json={"username": "recycler", "password": "recycler123"})
     token = login_res.json()["access_token"]

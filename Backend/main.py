@@ -1095,39 +1095,13 @@ def export_csv_report(
     )
 
 
-# Model status endpoint â€” runtime availability of the ML classifier (no auth,
-# mirrors /api/health; exposes no filesystem paths or secrets).
-@app.get("/api/model/status")
-def model_status():
-    try:
-        service = get_fabric_classifier()
-        payload = service.health()
-        is_avail = service.is_ready or service.checkpoint_exists()
-        payload["available"] = is_avail
-        payload["status"] = "AVAILABLE" if is_avail else "MODEL_NOT_READY"
-        payload["architecture"] = "EfficientNet-B0"
-        payload["classes"] = list(service.class_names) if service.is_ready else [
-            "Cotton", "Denim", "Fleece", "Nylon", "Polyester", "Silk", "Terrycloth", "Viscose", "Wool"
-        ]
-        return payload
-    except Exception as exc:
-        return {
-            "available": False,
-            "status": "MODEL_NOT_READY",
-            "model_name": "EfficientNet-B0",
-            "architecture": "EfficientNet-B0",
-            "num_classes": 9,
-            "error": f"Model status check failed: {exc}",
-        }
-
-
 # Health check endpoint
 @app.get("/health")
 @app.get("/api/health")
 def health_check():
     """Health check endpoint for Render service monitoring."""
     try:
-        fabric_health = get_fabric_classifier().health()
+        fabric_health = get_fabric_classifier(load_model=False).health()
     except Exception:
         fabric_health = {"model_loaded": False, "model_name": "EfficientNet-B0", "device": "unloaded", "num_classes": 9}
 
